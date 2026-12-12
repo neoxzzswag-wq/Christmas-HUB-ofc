@@ -1,0 +1,777 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+
+local Library = {}
+
+-- Configuracoes principais do projeto
+local CONFIG_URL = "https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/config.json"
+local HUB_VERSION = "1.0.0"
+local FALLBACK_KEYS = { "PROJECTAGOLDXIT67" }
+local HUB_BACKGROUND_IMAGE = "https://i.pinimg.com/736x/95/d8/01/95d8018260b28f9e8f8e684aa348cb4a.jpg"
+
+-- Paleta RGB solicitada: Ouro dourado (amarelo), Preto, Branco, Laranja claro, Vermelho Rubi
+local RGB_COLORS = {
+	Color3.fromRGB(255, 204, 0),   -- Ouro dourado / amarelo
+	Color3.fromRGB(15, 15, 18),    -- Preto
+	Color3.fromRGB(255, 255, 255), -- Branco
+	Color3.fromRGB(255, 170, 90),  -- Laranja claro
+	Color3.fromRGB(190, 12, 48),   -- Vermelho Rubi
+}
+
+local function getRgbColorAt(t)
+	local count = #RGB_COLORS
+	local scaled = (t % 1) * count
+	local idx1 = math.floor(scaled) % count + 1
+	local idx2 = (idx1 % count) + 1
+	local alpha = scaled - math.floor(scaled)
+	return RGB_COLORS[idx1]:Lerp(RGB_COLORS[idx2], alpha)
+end
+
+local function tw(data)
+	local v = data.v
+	local t = data.t or 0.2
+	local s = data.s or Enum.EasingStyle.Quad
+	local d = data.d or Enum.EasingDirection.Out
+	local g = data.g or {}
+	return TweenService:Create(v, TweenInfo.new(t, s, d), g)
+end
+
+local function click(frame)
+	local btn = Instance.new("TextButton")
+	btn.Name = "ClickHitbox"
+	btn.Parent = frame
+	btn.BackgroundTransparency = 1
+	btn.BorderSizePixel = 0
+	btn.Size = UDim2.new(1, 0, 1, 0)
+	btn.ZIndex = (frame.ZIndex or 1) + 5
+	btn.Text = ""
+	return btn
+end
+
+local function lak(handle, target)
+	local dragging = false
+	local dragStart = nil
+	local startPos = nil
+
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = target.Position
+		end
+	end)
+
+	handle.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			target.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+local function validarKeyEVersao(keyDigitada)
+	local limpaKey = tostring(keyDigitada or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if limpaKey == "" then
+		return false, "Digite uma Key para continuar."
+	end
+
+	local okHttp, resposta = pcall(function()
+		return game:HttpGet(CONFIG_URL)
+	end)
+
+	if not okHttp or not resposta then
+		return false, "Falha ao conectar no GitHub para validar Key e versao."
+	end
+
+	local okJson, data = pcall(function()
+		return HttpService:JSONDecode(resposta)
+	end)
+
+	if not okJson or type(data) ~= "table" then
+		return false, "JSON invalido no GitHub."
+	end
+
+	local remoteVersion = tostring(data.version or "")
+	local versaoValida = (remoteVersion == HUB_VERSION)
+	local keyValida = false
+
+	if type(data.keys) == "table" then
+		for _, k in ipairs(data.keys) do
+			if tostring(k) == limpaKey then
+				keyValida = true
+				break
+			end
+		end
+	end
+
+	if not keyValida then
+		for _, fk in ipairs(FALLBACK_KEYS) do
+			if limpaKey == fk then
+				keyValida = true
+				break
+			end
+		end
+	end
+
+	if not versaoValida and not keyValida then
+		return false, "Acesso negado: Key invalida e versao do Hub desatualizada (" .. HUB_VERSION .. " vs " .. remoteVersion .. ")."
+	elseif not versaoValida then
+		return false, "Acesso negado: Versao do Hub desatualizada. Atualize para " .. remoteVersion .. "."
+	elseif not keyValida then
+		return false, "Acesso negado: Key invalida."
+	end
+
+	return true, "Key e versao validas! Liberando Christmas Hub..."
+end
+
+function Library:Create(opts)
+	opts = opts or {}
+	local hubTitle = opts.Title or "Christmas Hub 🎄"
+	local keybindOpen = opts.Keybind or Enum.KeyCode.RightControl
+	local closeUiConfig = opts.CloseUI or { Enabled = true, Text = "Fechar" }
+
+	local player = Players.LocalPlayer
+	local parentGui
+	pcall(function()
+		if not RunService:IsStudio() then
+			parentGui = game:GetService("CoreGui")
+		end
+	end)
+	if not parentGui and player then
+		parentGui = player:WaitForChild("PlayerGui")
+	end
+
+	local ScreenGui = Instance.new("ScreenGui")
+	ScreenGui.Name = "ChristmasHubSystemGui"
+	ScreenGui.Parent = parentGui
+	ScreenGui.ResetOnSpawn = false
+	ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	ScreenGui.IgnoreGuiInset = true
+
+	-- =========================================================================
+	-- 1. TELA DE CARREGAMENTO (~7 SEGUNDOS, ESTILO DO HUB + RGB 5 CORES)
+	-- =========================================================================
+	local LoadingGroup = Instance.new("CanvasGroup")
+	LoadingGroup.Name = "LoadingScreen"
+	LoadingGroup.Parent = ScreenGui
+	LoadingGroup.AnchorPoint = Vector2.new(0.5, 0.5)
+	LoadingGroup.Position = UDim2.new(0.5, 0, 0.5, 0)
+	LoadingGroup.Size = UDim2.new(0, 420, 0, 175)
+	LoadingGroup.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+	LoadingGroup.BorderSizePixel = 0
+	LoadingGroup.GroupTransparency = 1
+	LoadingGroup.ZIndex = 20
+
+	local LoadCorner = Instance.new("UICorner")
+	LoadCorner.CornerRadius = UDim.new(0, 14)
+	LoadCorner.Parent = LoadingGroup
+
+	local LoadStroke = Instance.new("UIStroke")
+	LoadStroke.Thickness = 2
+	LoadStroke.Transparency = 0.1
+	LoadStroke.Parent = LoadingGroup
+
+	local LoadPadding = Instance.new("UIPadding")
+	LoadPadding.PaddingTop = UDim.new(0, 16)
+	LoadPadding.PaddingBottom = UDim.new(0, 16)
+	LoadPadding.PaddingLeft = UDim.new(0, 18)
+	LoadPadding.PaddingRight = UDim.new(0, 18)
+	LoadPadding.Parent = LoadingGroup
+
+	local LoadTitle = Instance.new("TextLabel")
+	LoadTitle.Name = "Title"
+	LoadTitle.Parent = LoadingGroup
+	LoadTitle.BackgroundTransparency = 1
+	LoadTitle.Size = UDim2.new(1, -60, 0, 26)
+	LoadTitle.Position = UDim2.new(0, 0, 0, 0)
+	LoadTitle.Font = Enum.Font.GothamBold
+	LoadTitle.Text = hubTitle .. " - Carregando"
+	LoadTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+	LoadTitle.TextSize = 15
+	LoadTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+	local LoadPercent = Instance.new("TextLabel")
+	LoadPercent.Name = "Percent"
+	LoadPercent.Parent = LoadingGroup
+	LoadPercent.BackgroundTransparency = 1
+	LoadPercent.Size = UDim2.new(0, 60, 0, 26)
+	LoadPercent.Position = UDim2.new(1, -60, 0, 0)
+	LoadPercent.Font = Enum.Font.GothamBold
+	LoadPercent.Text = "0%"
+	LoadPercent.TextColor3 = Color3.fromRGB(255, 204, 0)
+	LoadPercent.TextSize = 15
+	LoadPercent.TextXAlignment = Enum.TextXAlignment.Right
+
+	local LoadStatus = Instance.new("TextLabel")
+	LoadStatus.Name = "Status"
+	LoadStatus.Parent = LoadingGroup
+	LoadStatus.BackgroundTransparency = 1
+	LoadStatus.Size = UDim2.new(1, 0, 0, 20)
+	LoadStatus.Position = UDim2.new(0, 0, 0, 34)
+	LoadStatus.Font = Enum.Font.Gotham
+	LoadStatus.Text = "Preparando componentes do Hub..."
+	LoadStatus.TextColor3 = Color3.fromRGB(190, 190, 205)
+	LoadStatus.TextSize = 12
+	LoadStatus.TextXAlignment = Enum.TextXAlignment.Left
+
+	local BarTrack = Instance.new("Frame")
+	BarTrack.Name = "BarTrack"
+	BarTrack.Parent = LoadingGroup
+	BarTrack.BackgroundColor3 = Color3.fromRGB(32, 32, 42)
+	BarTrack.BorderSizePixel = 0
+	BarTrack.Size = UDim2.new(1, 0, 0, 16)
+	BarTrack.Position = UDim2.new(0, 0, 0, 74)
+	BarTrack.ClipsDescendants = true
+
+	local BarTrackCorner = Instance.new("UICorner")
+	BarTrackCorner.CornerRadius = UDim.new(1, 0)
+	BarTrackCorner.Parent = BarTrack
+
+	local BarTrackStroke = Instance.new("UIStroke")
+	BarTrackStroke.Thickness = 1
+	BarTrackStroke.Transparency = 0.8
+	BarTrackStroke.Parent = BarTrack
+
+	local BarFill = Instance.new("Frame")
+	BarFill.Name = "BarFill"
+	BarFill.Parent = BarTrack
+	BarFill.BackgroundColor3 = Color3.fromRGB(255, 204, 0)
+	BarFill.BorderSizePixel = 0
+	BarFill.Size = UDim2.new(0, 0, 1, 0)
+
+	local BarFillCorner = Instance.new("UICorner")
+	BarFillCorner.CornerRadius = UDim.new(1, 0)
+	BarFillCorner.Parent = BarFill
+
+	local LoadFooter = Instance.new("TextLabel")
+	LoadFooter.Name = "Footer"
+	LoadFooter.Parent = LoadingGroup
+	LoadFooter.BackgroundTransparency = 1
+	LoadFooter.Size = UDim2.new(1, 0, 0, 20)
+	LoadFooter.Position = UDim2.new(0, 0, 1, -20)
+	LoadFooter.Font = Enum.Font.GothamBold
+	LoadFooter.Text = "PROJECT A STORE  •  v" .. HUB_VERSION
+	LoadFooter.TextColor3 = Color3.fromRGB(150, 150, 170)
+	LoadFooter.TextSize = 11
+	LoadFooter.TextXAlignment = Enum.TextXAlignment.Center
+
+	-- =========================================================================
+	-- 2. TELA DE BOAS-VINDAS (FULL-SCREEN, SEM RGB, MESMA ANIMACAO DO HUB)
+	-- =========================================================================
+	local WelcomeGroup = Instance.new("CanvasGroup")
+	WelcomeGroup.Name = "WelcomeScreen"
+	WelcomeGroup.Parent = ScreenGui
+	WelcomeGroup.Position = UDim2.new(0, 0, 0, 0)
+	WelcomeGroup.Size = UDim2.new(1, 0, 1, 0)
+	WelcomeGroup.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+	WelcomeGroup.BorderSizePixel = 0
+	WelcomeGroup.GroupTransparency = 1
+	WelcomeGroup.Visible = false
+	WelcomeGroup.ZIndex = 30
+
+	local WelcomeCard = Instance.new("Frame")
+	WelcomeCard.Name = "WelcomeCard"
+	WelcomeCard.Parent = WelcomeGroup
+	WelcomeCard.AnchorPoint = Vector2.new(0.5, 0.5)
+	WelcomeCard.Position = UDim2.new(0.5, 0, 0.5, 0)
+	WelcomeCard.Size = UDim2.new(0.92, 0, 0.88, 0)
+	WelcomeCard.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+	WelcomeCard.BorderSizePixel = 0
+
+	local WelcomeCardCorner = Instance.new("UICorner")
+	WelcomeCardCorner.CornerRadius = UDim.new(0, 14)
+	WelcomeCardCorner.Parent = WelcomeCard
+
+	local WelcomeCardStroke = Instance.new("UIStroke")
+	WelcomeCardStroke.Color = Color3.fromRGB(255, 255, 255)
+	WelcomeCardStroke.Thickness = 1
+	WelcomeCardStroke.Transparency = 0.92
+	WelcomeCardStroke.Parent = WelcomeCard
+
+	local WelcomeScroll = Instance.new("ScrollingFrame")
+	WelcomeScroll.Name = "MessageScroll"
+	WelcomeScroll.Parent = WelcomeCard
+	WelcomeScroll.BackgroundTransparency = 1
+	WelcomeScroll.BorderSizePixel = 0
+	WelcomeScroll.Position = UDim2.new(0, 18, 0, 18)
+	WelcomeScroll.Size = UDim2.new(1, -36, 1, -86)
+	WelcomeScroll.ScrollBarThickness = 4
+	WelcomeScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	WelcomeScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+
+	local WelcomeText = Instance.new("TextLabel")
+	WelcomeText.Name = "AnnouncementText"
+	WelcomeText.Parent = WelcomeScroll
+	WelcomeText.BackgroundTransparency = 1
+	WelcomeText.Size = UDim2.new(1, -8, 0, 0)
+	WelcomeText.AutomaticSize = Enum.AutomaticSize.Y
+	WelcomeText.Font = Enum.Font.GothamBold
+	WelcomeText.TextSize = 14
+	WelcomeText.TextWrapped = true
+	WelcomeText.RichText = true
+	WelcomeText.TextXAlignment = Enum.TextXAlignment.Left
+	WelcomeText.TextYAlignment = Enum.TextYAlignment.Top
+	WelcomeText.TextColor3 = Color3.fromRGB(255, 255, 255)
+	WelcomeText.Text = [[🇧🇷BEM VINDO🇵🇹 - CHRISTMAS HUB 🎄
+
+RECADO: 📢
+
+Olà meu jogadores, somos os Administradores do Christmas HUB, e estou muito feliz ao divulgar esse incrível projeto para vocês 🫵 Afinal, demorou muito para projetarmos esse incrível HUB, inclusive Feliz Natal a todos!
+
+• Bom, alguns de vocês ou pelo menos todos vocês que compraram ou ganharam, peço que por favor, ajude agente a melhorar esse HUB, nos de feedbacks ou qualquer coisa do tipo para nós Ajudar a evoluir e melhorar a experiência de jogabilidade pra vocês!! 😁
+
+AVISO IMPORTANTE: ⚠️ 
+
+• Esse HUB será exclusivo da PROJECT A STORE, ent caso ele pare de funcionar é porque a partir do DIA: 05/01/27 Iremos para com o HUB e deixar ele como forma de Lenda! E ele só aparecerá no Natal que vem, ou seja, é um HUB muito RARO!! Mas não fiquem tristes pois os 10 primeiros que comprarém irão ter  o  Acesso da variação desse HUB sem o tema de NATAL!!!
+
+Enfim, Feliz Natal, Feliz ano Novo e Feliz aniversário a todos! 💕
+
+
+ASS: ADM FOR PROJECT A STORE 🎮]]
+
+	local ContinueBtn = Instance.new("TextButton")
+	ContinueBtn.Name = "ContinueButton"
+	ContinueBtn.Parent = WelcomeCard
+	ContinueBtn.AnchorPoint = Vector2.new(0.5, 1)
+	ContinueBtn.Position = UDim2.new(0.5, 0, 1, -16)
+	ContinueBtn.Size = UDim2.new(0, 220, 0, 42)
+	ContinueBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
+	ContinueBtn.BorderSizePixel = 0
+	ContinueBtn.Font = Enum.Font.GothamBold
+	ContinueBtn.Text = "Continuar para Key"
+	ContinueBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	ContinueBtn.TextSize = 14
+	ContinueBtn.AutoButtonColor = true
+
+	local ContinueCorner = Instance.new("UICorner")
+	ContinueCorner.CornerRadius = UDim.new(0, 8)
+	ContinueCorner.Parent = ContinueBtn
+
+	local ContinueStroke = Instance.new("UIStroke")
+	ContinueStroke.Color = Color3.fromRGB(255, 255, 255)
+	ContinueStroke.Thickness = 1
+	ContinueStroke.Transparency = 0.88
+	ContinueStroke.Parent = ContinueBtn
+
+	-- =========================================================================
+	-- 3. TELA DE KEY + VERSAO VIA GITHUB
+	-- =========================================================================
+	local KeyGroup = Instance.new("CanvasGroup")
+	KeyGroup.Name = "KeyScreen"
+	KeyGroup.Parent = ScreenGui
+	KeyGroup.AnchorPoint = Vector2.new(0.5, 0.5)
+	KeyGroup.Position = UDim2.new(0.5, 0, 0.5, 0)
+	KeyGroup.Size = UDim2.new(0, 390, 0, 230)
+	KeyGroup.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+	KeyGroup.BorderSizePixel = 0
+	KeyGroup.GroupTransparency = 1
+	KeyGroup.Visible = false
+	KeyGroup.ZIndex = 40
+
+	local KeyCorner = Instance.new("UICorner")
+	KeyCorner.CornerRadius = UDim.new(0, 12)
+	KeyCorner.Parent = KeyGroup
+
+	local KeyStroke = Instance.new("UIStroke")
+	KeyStroke.Color = Color3.fromRGB(255, 255, 255)
+	KeyStroke.Thickness = 1
+	KeyStroke.Transparency = 0.92
+	KeyStroke.Parent = KeyGroup
+
+	local KeyPadding = Instance.new("UIPadding")
+	KeyPadding.PaddingTop = UDim.new(0, 18)
+	KeyPadding.PaddingBottom = UDim.new(0, 18)
+	KeyPadding.PaddingLeft = UDim.new(0, 18)
+	KeyPadding.PaddingRight = UDim.new(0, 18)
+	KeyPadding.Parent = KeyGroup
+
+	local KeyTitle = Instance.new("TextLabel")
+	KeyTitle.Name = "KeyTitle"
+	KeyTitle.Parent = KeyGroup
+	KeyTitle.BackgroundTransparency = 1
+	KeyTitle.Size = UDim2.new(1, 0, 0, 24)
+	KeyTitle.Font = Enum.Font.GothamBold
+	KeyTitle.Text = "Verificacao de Key e Versao"
+	KeyTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+	KeyTitle.TextSize = 15
+	KeyTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+	local KeySub = Instance.new("TextLabel")
+	KeySub.Name = "KeySub"
+	KeySub.Parent = KeyGroup
+	KeySub.BackgroundTransparency = 1
+	KeySub.Position = UDim2.new(0, 0, 0, 26)
+	KeySub.Size = UDim2.new(1, 0, 0, 20)
+	KeySub.Font = Enum.Font.Gotham
+	KeySub.Text = "Versao atual do Hub: " .. HUB_VERSION
+	KeySub.TextColor3 = Color3.fromRGB(180, 180, 198)
+	KeySub.TextSize = 12
+	KeySub.TextXAlignment = Enum.TextXAlignment.Left
+
+	local KeyInput = Instance.new("TextBox")
+	KeyInput.Name = "KeyInput"
+	KeyInput.Parent = KeyGroup
+	KeyInput.Position = UDim2.new(0, 0, 0, 56)
+	KeyInput.Size = UDim2.new(1, 0, 0, 38)
+	KeyInput.BackgroundColor3 = Color3.fromRGB(32, 32, 42)
+	KeyInput.BorderSizePixel = 0
+	KeyInput.Font = Enum.Font.GothamBold
+	KeyInput.PlaceholderText = "Digite sua Key..."
+	KeyInput.PlaceholderColor3 = Color3.fromRGB(140, 140, 158)
+	KeyInput.Text = ""
+	KeyInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+	KeyInput.TextSize = 13
+	KeyInput.ClearTextOnFocus = false
+
+	local KeyInputCorner = Instance.new("UICorner")
+	KeyInputCorner.CornerRadius = UDim.new(0, 8)
+	KeyInputCorner.Parent = KeyInput
+
+	local VerifyBtn = Instance.new("TextButton")
+	VerifyBtn.Name = "VerifyButton"
+	VerifyBtn.Parent = KeyGroup
+	VerifyBtn.Position = UDim2.new(0, 0, 0, 106)
+	VerifyBtn.Size = UDim2.new(1, 0, 0, 38)
+	VerifyBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 60)
+	VerifyBtn.BorderSizePixel = 0
+	VerifyBtn.Font = Enum.Font.GothamBold
+	VerifyBtn.Text = "Validar Key e Versao"
+	VerifyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	VerifyBtn.TextSize = 13
+	VerifyBtn.AutoButtonColor = true
+
+	local VerifyCorner = Instance.new("UICorner")
+	VerifyCorner.CornerRadius = UDim.new(0, 8)
+	VerifyCorner.Parent = VerifyBtn
+
+	local KeyFeedback = Instance.new("TextLabel")
+	KeyFeedback.Name = "Feedback"
+	KeyFeedback.Parent = KeyGroup
+	KeyFeedback.BackgroundTransparency = 1
+	KeyFeedback.Position = UDim2.new(0, 0, 1, -24)
+	KeyFeedback.Size = UDim2.new(1, 0, 0, 24)
+	KeyFeedback.Font = Enum.Font.Gotham
+	KeyFeedback.Text = "Aguardando validacao..."
+	KeyFeedback.TextColor3 = Color3.fromRGB(190, 190, 205)
+	KeyFeedback.TextSize = 11
+	KeyFeedback.TextWrapped = true
+	KeyFeedback.TextXAlignment = Enum.TextXAlignment.Left
+
+	-- =========================================================================
+	-- 4. HUB PRINCIPAL COM PLANO DE FUNDO FIXO
+	-- =========================================================================
+	local MainWindow = Instance.new("CanvasGroup")
+	MainWindow.Name = "MainHubWindow"
+	MainWindow.Parent = ScreenGui
+	MainWindow.AnchorPoint = Vector2.new(0.5, 0.5)
+	MainWindow.Position = UDim2.new(0.5, 0, 0.5, 0)
+	MainWindow.Size = UDim2.new(0, 520, 0, 320)
+	MainWindow.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+	MainWindow.BorderSizePixel = 0
+	MainWindow.GroupTransparency = 1
+	MainWindow.Visible = false
+	MainWindow.ClipsDescendants = true
+	MainWindow.ZIndex = 10
+
+	local MainCorner = Instance.new("UICorner")
+	MainCorner.CornerRadius = UDim.new(0, 12)
+	MainCorner.Parent = MainWindow
+
+	local MainStroke = Instance.new("UIStroke")
+	MainStroke.Color = Color3.fromRGB(255, 255, 255)
+	MainStroke.Thickness = 1
+	MainStroke.Transparency = 0.92
+	MainStroke.Parent = MainWindow
+
+	-- Plano de fundo fixo solicitado
+	local FixedBackground = Instance.new("ImageLabel")
+	FixedBackground.Name = "FixedHubBackground"
+	FixedBackground.Parent = MainWindow
+	FixedBackground.Size = UDim2.new(1, 0, 1, 0)
+	FixedBackground.Position = UDim2.new(0, 0, 0, 0)
+	FixedBackground.BackgroundTransparency = 1
+	FixedBackground.Image = HUB_BACKGROUND_IMAGE
+	FixedBackground.ScaleType = Enum.ScaleType.Crop
+	FixedBackground.ImageTransparency = 0.55
+	FixedBackground.ZIndex = 1
+
+	-- Camada escura por cima do fundo para manter contraste e leitura
+	local DarkOverlay = Instance.new("Frame")
+	DarkOverlay.Name = "BackgroundOverlay"
+	DarkOverlay.Parent = MainWindow
+	DarkOverlay.Size = UDim2.new(1, 0, 1, 0)
+	DarkOverlay.Position = UDim2.new(0, 0, 0, 0)
+	DarkOverlay.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+	DarkOverlay.BackgroundTransparency = 0.45
+	DarkOverlay.BorderSizePixel = 0
+	DarkOverlay.ZIndex = 2
+
+	local Topbar = Instance.new("Frame")
+	Topbar.Name = "Topbar"
+	Topbar.Parent = MainWindow
+	Topbar.Size = UDim2.new(1, 0, 0, 38)
+	Topbar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+	Topbar.BackgroundTransparency = 0.25
+	Topbar.BorderSizePixel = 0
+	Topbar.ZIndex = 5
+
+	local TopTitle = Instance.new("TextLabel")
+	TopTitle.Name = "TopTitle"
+	TopTitle.Parent = Topbar
+	TopTitle.BackgroundTransparency = 1
+	TopTitle.Position = UDim2.new(0, 14, 0, 0)
+	TopTitle.Size = UDim2.new(1, -110, 1, 0)
+	TopTitle.Font = Enum.Font.GothamBold
+	TopTitle.Text = hubTitle .. "  •  v" .. HUB_VERSION
+	TopTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+	TopTitle.TextSize = 13
+	TopTitle.TextXAlignment = Enum.TextXAlignment.Left
+	TopTitle.ZIndex = 6
+
+	lak(Topbar, MainWindow)
+
+	-- =========================================================================
+	-- FLUXO DE SEQUENCIA: CARREGAMENTO (~7s) -> BOAS-VINDAS -> KEY -> HUB
+	-- =========================================================================
+	local rgbConnection = RunService.RenderStepped:Connect(function(dt)
+		local col = getRgbColorAt(os.clock() * 0.45)
+		if LoadStroke and LoadStroke.Parent then
+			LoadStroke.Color = col
+		end
+		if BarFill and BarFill.Parent then
+			BarFill.BackgroundColor3 = col
+		end
+		if LoadPercent and LoadPercent.Parent then
+			LoadPercent.TextColor3 = col
+		end
+	end)
+
+	local function abrirHubPrincipal()
+		local fadeOutKey = tw({
+			v = KeyGroup,
+			t = 0.2,
+			s = Enum.EasingStyle.Linear,
+			d = "Out",
+			g = { GroupTransparency = 1, Size = UDim2.new(0, 385, 0, 225) }
+		})
+		fadeOutKey:Play()
+		fadeOutKey.Completed:Wait()
+		KeyGroup.Visible = false
+
+		MainWindow.Visible = true
+		MainWindow.Size = UDim2.new(0, 515, 0, 315)
+		MainWindow.GroupTransparency = 1
+		tw({
+			v = MainWindow,
+			t = 0.25,
+			s = Enum.EasingStyle.Linear,
+			d = "Out",
+			g = { GroupTransparency = 0, Size = UDim2.new(0, 520, 0, 320) }
+		}):Play()
+	end
+
+	local function abrirTelaKey()
+		local fadeOutWelcome = tw({
+			v = WelcomeGroup,
+			t = 0.2,
+			s = Enum.EasingStyle.Linear,
+			d = "Out",
+			g = { GroupTransparency = 1 }
+		})
+		fadeOutWelcome:Play()
+		fadeOutWelcome.Completed:Wait()
+		WelcomeGroup.Visible = false
+
+		KeyGroup.Visible = true
+		KeyGroup.Size = UDim2.new(0, 385, 0, 225)
+		KeyGroup.GroupTransparency = 1
+		tw({
+			v = KeyGroup,
+			t = 0.25,
+			s = Enum.EasingStyle.Linear,
+			d = "Out",
+			g = { GroupTransparency = 0, Size = UDim2.new(0, 390, 0, 230) }
+		}):Play()
+	end
+
+	local function abrirBoasVindas()
+		if rgbConnection then
+			rgbConnection:Disconnect()
+			rgbConnection = nil
+		end
+
+		local fadeOutLoad = tw({
+			v = LoadingGroup,
+			t = 0.2,
+			s = Enum.EasingStyle.Linear,
+			d = "Out",
+			g = { GroupTransparency = 1, Size = UDim2.new(0, 415, 0, 170) }
+		})
+		fadeOutLoad:Play()
+		fadeOutLoad.Completed:Wait()
+		LoadingGroup.Visible = false
+
+		WelcomeGroup.Visible = true
+		WelcomeGroup.GroupTransparency = 1
+		WelcomeCard.Size = UDim2.new(0.90, 0, 0.85, 0)
+		tw({
+			v = WelcomeGroup,
+			t = 0.25,
+			s = Enum.EasingStyle.Linear,
+			d = "Out",
+			g = { GroupTransparency = 0 }
+		}):Play()
+		tw({
+			v = WelcomeCard,
+			t = 0.25,
+			s = Enum.EasingStyle.Linear,
+			d = "Out",
+			g = { Size = UDim2.new(0.92, 0, 0.88, 0) }
+		}):Play()
+	end
+
+	ContinueBtn.MouseButton1Click:Connect(function()
+		abrirTelaKey()
+	end)
+
+	VerifyBtn.MouseButton1Click:Connect(function()
+		VerifyBtn.Text = "Validando..."
+		local ok, msg = validarKeyEVersao(KeyInput.Text)
+		KeyFeedback.Text = msg
+		if ok then
+			KeyFeedback.TextColor3 = Color3.fromRGB(90, 255, 140)
+			VerifyBtn.Text = "Liberado!"
+			task.delay(0.4, abrirHubPrincipal)
+		else
+			KeyFeedback.TextColor3 = Color3.fromRGB(255, 95, 110)
+			VerifyBtn.Text = "Validar Key e Versao"
+		end
+	end)
+
+	-- Inicia o carregamento de ~7 segundos
+	task.spawn(function()
+		local fadeIn = tw({
+			v = LoadingGroup,
+			t = 0.25,
+			s = Enum.EasingStyle.Linear,
+			d = "Out",
+			g = { GroupTransparency = 0 }
+		})
+		fadeIn:Play()
+
+		local duration = 7.0
+		local elapsed = 0
+		while elapsed < duration do
+			local dt = RunService.RenderStepped:Wait()
+			elapsed = math.min(duration, elapsed + dt)
+			local progress = elapsed / duration
+			local pct = math.floor(progress * 100)
+
+			BarFill.Size = UDim2.new(progress, 0, 1, 0)
+			LoadPercent.Text = tostring(pct) .. "%"
+
+			if pct < 35 then
+				LoadStatus.Text = "Inicializando interface e temas..."
+			elseif pct < 75 then
+				LoadStatus.Text = "Carregando modulos do Christmas Hub..."
+			else
+				LoadStatus.Text = "Finalizando carregamento..."
+			end
+		end
+
+		BarFill.Size = UDim2.new(1, 0, 1, 0)
+		LoadPercent.Text = "100%"
+		LoadStatus.Text = "Concluido!"
+		task.wait(0.25)
+		abrirBoasVindas()
+	end)
+
+	-- Botao flutuante opcional de abrir/fechar (mantido do seu Hub)
+	local hubHidden = false
+	if closeUiConfig and closeUiConfig.Enabled then
+		local CloseGui = Instance.new("ScreenGui")
+		CloseGui.Name = "CloseUIButtonGui"
+		CloseGui.Parent = parentGui
+		CloseGui.ResetOnSpawn = false
+		CloseGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+		local CloseButton = Instance.new("TextButton")
+		CloseButton.Name = "CloseButton"
+		CloseButton.Parent = CloseGui
+		CloseButton.Size = UDim2.new(0, 120, 0, 35)
+		CloseButton.Position = UDim2.new(0.5, -60, 0.05, 0)
+		CloseButton.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+		CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+		CloseButton.Font = Enum.Font.GothamBold
+		CloseButton.TextSize = 14
+		CloseButton.Text = closeUiConfig.Text or "Fechar"
+		CloseButton.AutoButtonColor = true
+
+		local cCorner = Instance.new("UICorner")
+		cCorner.CornerRadius = UDim.new(0, 8)
+		cCorner.Parent = CloseButton
+
+		local cStroke = Instance.new("UIStroke")
+		cStroke.Color = Color3.fromRGB(80, 80, 90)
+		cStroke.Thickness = 1.5
+		cStroke.Parent = CloseButton
+
+		lak(CloseButton, CloseButton)
+
+		local function toggleHub()
+			if not MainWindow.Visible then return end
+			hubHidden = not hubHidden
+			if hubHidden then
+				CloseButton.Text = "Abrir"
+				local tClose = tw({
+					v = MainWindow,
+					t = 0.15,
+					s = Enum.EasingStyle.Linear,
+					d = "InOut",
+					g = { GroupTransparency = 1, Size = UDim2.new(0, 515, 0, 315) }
+				})
+				tClose:Play()
+			else
+				CloseButton.Text = closeUiConfig.Text or "Fechar"
+				local tOpen = tw({
+					v = MainWindow,
+					t = 0.15,
+					s = Enum.EasingStyle.Linear,
+					d = "InOut",
+					g = { GroupTransparency = 0, Size = UDim2.new(0, 520, 0, 320) }
+				})
+				tOpen:Play()
+			end
+		end
+
+		CloseButton.MouseButton1Click:Connect(toggleHub)
+
+		UserInputService.InputBegan:Connect(function(input, gameProcessed)
+			if not gameProcessed and input.KeyCode == keybindOpen and not UserInputService:GetFocusedTextBox() then
+				toggleHub()
+			end
+		end)
+	end
+
+	return {
+		ScreenGui = ScreenGui,
+		MainWindow = MainWindow,
+		Version = HUB_VERSION,
+	}
+end
+
+return Library
